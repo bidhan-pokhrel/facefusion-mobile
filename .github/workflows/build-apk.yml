@@ -17,9 +17,11 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # ncnn prebuilt for Android + Vulkan (static libs and headers), pinned by hash.
+  # ncnn, built here from its release source with the SAME NDK as the app (r27.2): the
+  # prebuilt Android zip is compiled with a newer NDK whose libc++ symbols r27 lacks.
   NCNN_TAG: "20261020"
-  NCNN_SHA256: "6e0c5f9b397faf32b923de2ef6210af9bf375851869dceff06a8005331981086"
+  NCNN_SRC_SHA256: "699d9acc67489eee0993a551ca1ebc247bbf0f4e33babe1dec810e6a9a52b988"
+  NDK_VERSION: "27.2.12479018"
   # The QNN runtime libraries are taken from upstream's signed 0.9.41 release, the exact
   # files the published NPU models were built and tested against (QAIRT 2.49).
   UPSTREAM_APK_URL: "https://github.com/AbrahamPaulJ/ff-android/releases/download/v0.9.41/facefusion-mobile-0.9.41-release.apk"
@@ -49,20 +51,40 @@ jobs:
       - name: Android SDK packages (NDK r27.2, CMake 3.22.1, platform 35)
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          "$SDKM" --install "ndk;27.2.12479018" "cmake;3.22.1" \
+          "$SDKM" --install "ndk;${NDK_VERSION}" "cmake;3.22.1" \
                   "platforms;android-35" "build-tools;34.0.0" > /dev/null
+
+      - name: Cache ncnn build
+        id: ncnnc
+        uses: actions/cache@v4
+        with:
+          path: /tmp/ncnn-install
+          key: ncnn-${{ env.NCNN_TAG }}-ndk${{ env.NDK_VERSION }}-vulkan-v1
+
+      - name: Build ncnn (arm64, Vulkan, OpenMP)
+        if: steps.ncnnc.outputs.cache-hit != 'true'
+        working-directory: /tmp
+        run: |
+          curl -fsSL --retry 3 -o ncnn-src.zip \
+            "https://github.com/Tencent/ncnn/releases/download/${NCNN_TAG}/ncnn-${NCNN_TAG}-full-source.zip"
+          echo "${NCNN_SRC_SHA256}  ncnn-src.zip" | sha256sum -c -
+          mkdir -p ncnn-src && unzip -q ncnn-src.zip -d ncnn-src
+          cmake -S ncnn-src -B ncnn-build \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 -DANDROID_STL=c++_shared \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/tmp/ncnn-install \
+            -DNCNN_VULKAN=ON -DNCNN_SIMPLEVK=ON -DNCNN_OPENMP=ON -DNCNN_SHARED_LIB=OFF \
+            -DNCNN_BUILD_TOOLS=OFF -DNCNN_BUILD_EXAMPLES=OFF -DNCNN_BUILD_BENCHMARK=OFF \
+            -DNCNN_BUILD_TESTS=OFF -DNCNN_PYTHON=OFF
+          cmake --build ncnn-build -j"$(nproc)"
+          cmake --install ncnn-build
 
       - name: Stage ncnn
         run: |
-          curl -fsSL --retry 3 -o /tmp/ncnn.zip \
-            "https://github.com/Tencent/ncnn/releases/download/${NCNN_TAG}/ncnn-${NCNN_TAG}-android-vulkan.zip"
-          echo "${NCNN_SHA256}  /tmp/ncnn.zip" | sha256sum -c -
-          unzip -q /tmp/ncnn.zip "ncnn-${NCNN_TAG}-android-vulkan/arm64-v8a/*" -d /tmp/ncnn
-          SRC="/tmp/ncnn/ncnn-${NCNN_TAG}-android-vulkan/arm64-v8a"
           mkdir -p ncnn/lib ncnn/include
-          cp "$SRC"/lib/*.a ncnn/lib/
-          cp -r "$SRC"/include/ncnn/. ncnn/include/
-          echo "ncnn ${NCNN_TAG} (prebuilt android-vulkan)" > ncnn/STAGED.txt
+          cp /tmp/ncnn-install/lib/*.a ncnn/lib/
+          cp -r /tmp/ncnn-install/include/ncnn/. ncnn/include/
+          echo "ncnn ${NCNN_TAG}, built with NDK ${NDK_VERSION}" > ncnn/STAGED.txt
           ls ncnn/lib
 
       - name: Cache QNN headers
