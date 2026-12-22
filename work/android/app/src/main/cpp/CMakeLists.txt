@@ -41,13 +41,18 @@ if(FF_NCNN)
     target_include_directories(ffnative PRIVATE "${NCNN_DIR}/include")
     # ORDER MATTERS: libncnn.a references glslang, so glslang follows it. A static link
     # resolves left to right and reversing these produces undefined glslang symbols.
-    target_link_libraries(ffnative
-        "${NCNN_DIR}/lib/libncnn.a"
-        "${NCNN_DIR}/lib/libglslang.a"
-        "${NCNN_DIR}/lib/libMachineIndependent.a"
-        "${NCNN_DIR}/lib/libGenericCodeGen.a"
-        "${NCNN_DIR}/lib/libOSDependent.a"
-        "${NCNN_DIR}/lib/libSPIRV.a")
+    #
+    # Only the archives that EXIST: glslang 15 (ncnn 2025+) folded MachineIndependent into
+    # libglslang.a and ships the rest as empty stubs, so a fixed list of six names links on
+    # one ncnn and fails on the next. The order is still libncnn first, glslang after.
+    set(FF_NCNN_LIBS "${NCNN_DIR}/lib/libncnn.a")
+    foreach(lib glslang MachineIndependent GenericCodeGen OSDependent SPIRV
+                glslang-default-resource-limits)
+        if(EXISTS "${NCNN_DIR}/lib/lib${lib}.a")
+            list(APPEND FF_NCNN_LIBS "${NCNN_DIR}/lib/lib${lib}.a")
+        endif()
+    endforeach()
+    target_link_libraries(ffnative ${FF_NCNN_LIBS})
     # ncnn is built NCNN_OPENMP=ON, so its archive carries unresolved `__kmpc_*` symbols;
     # -static-openmp links libomp into this .so rather than expecting one on the device,
     # where there is none. The same two flags the headless CLI uses (work/native/build_cli.sh).
