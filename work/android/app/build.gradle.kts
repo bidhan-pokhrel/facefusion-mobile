@@ -40,7 +40,7 @@ val variantTag = if (hasContentGate) "" else "-dev"
 // corrupt, each other's downloaded context binaries.  The price is that dev downloads its
 // own ~300 MB tier.
 val idSuffix = if (hasContentGate) "" else ".dev"
-val appLabel = if (hasContentGate) "Reface" else "Reface Dev"
+val appLabel = if (hasContentGate) "reface" else "reface dev"
 
 // The ncnn backend (roadmap 6), on when its staged build is present.
 //

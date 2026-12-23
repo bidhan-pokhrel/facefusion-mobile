@@ -1,9 +1,9 @@
 name: Build APK
 
 # Every PR gets a test build (downloadable from the run's Artifacts). Every push to main
-# also publishes it as a release (app "Reface", package com.bidhan.reface), so the newest
-# APK is always at:
-#   https://github.com/bidhan-pokhrel/facefusion-mobile/releases/latest/download/face-swap-ai.apk
+# also publishes it as a release (app "reface", package com.bidhan.reface), so the newest
+# APK is always at  https://github.com/<this repo>/releases/latest/download/reface.apk
+# (also as face-swap-ai.apk, the older name).
 on:
   push:
     branches: [main]
@@ -125,7 +125,7 @@ jobs:
           unzip -q -j /tmp/upstream.apk 'lib/arm64-v8a/libQnn*.so' -d app/src/main/jniLibs/arm64-v8a
           ls app/src/main/jniLibs/arm64-v8a
 
-      # The release build (com.bidhan.reface, "Reface"), signed with one key that is kept
+      # The release build (com.bidhan.reface, "reface"), signed with one key that is kept
       # between builds, so each new APK installs as an update over the last.
       - name: Keep one signing key across builds
         id: keyc
@@ -158,14 +158,15 @@ jobs:
           rm -f keystore.properties
           apk=$(ls app/build/outputs/apk/release/*.apk | head -1)
           mkdir -p "$GITHUB_WORKSPACE/out"
+          cp "$apk" "$GITHUB_WORKSPACE/out/reface.apk"
           cp "$apk" "$GITHUB_WORKSPACE/out/face-swap-ai.apk"
-          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$GITHUB_WORKSPACE/out/face-swap-ai.apk" | head -3
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$GITHUB_WORKSPACE/out/reface.apk" | head -3
           ls -la "$GITHUB_WORKSPACE/out"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: face-swap-ai-apk
-          path: out/face-swap-ai.apk
+          name: reface-apk
+          path: out/reface.apk
 
       - name: Publish release
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -174,7 +175,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="apk-${{ github.run_number }}"
-          gh release create "$tag" out/face-swap-ai.apk \
-            --title "Reface build ${{ github.run_number }}" \
-            --notes "Built from ${GITHUB_SHA::7}. Install face-swap-ai.apk." \
+          gh release create "$tag" out/reface.apk out/face-swap-ai.apk \
+            --title "reface build ${{ github.run_number }}" \
+            --notes "Built from ${GITHUB_SHA::7}. Install reface.apk (face-swap-ai.apk is the same file, kept for the old link)." \
             --latest
