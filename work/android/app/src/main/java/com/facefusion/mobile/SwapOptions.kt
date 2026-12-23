@@ -117,6 +117,14 @@ data class SwapOptions(
     val trackPeriod: Int = 4,
 
     /**
+     * Steady faces during a VIDEO run: each face's five alignment points are eased between
+     * frames when they only jitter and followed exactly when the head moves, which stops
+     * the swapped face shimmering on a still head. On by default; Off is upstream's
+     * frame-by-frame alignment.
+     */
+    val steadyFaces: Boolean = true,
+
+    /**
      * `--face-enhancer`, gpen_bfr_256. Off by default.
      *
      * Costs 8.57 GMAC per face on top of the swapper's 31.93, and needs its own context
@@ -238,6 +246,7 @@ data class SwapOptions(
             .putFloat(K_REF_DISTANCE, referenceDistance)
             .putBoolean(K_BATCH_AUTOSAVE, batchAutoSave)
             .putInt(K_TRACK, trackPeriod)
+            .putBoolean(K_STEADY, steadyFaces)
             .putBoolean(K_ENHANCE, faceEnhance)
             .putFloat(K_ENHANCE_BLEND, enhanceBlend)
             .putBoolean(K_LIP_SYNC, lipSync)
@@ -262,6 +271,7 @@ data class SwapOptions(
         private const val K_REF_DISTANCE = "reference_distance"
         private const val K_BATCH_AUTOSAVE = "batch_autosave"
         private const val K_TRACK = "track_period"
+        private const val K_STEADY = "steady_faces"
         private const val K_ENHANCE = "face_enhance"
         private const val K_ENHANCE_BLEND = "face_enhance_blend"
         private const val K_LIP_SYNC = "lip_sync"
@@ -328,6 +338,7 @@ data class SwapOptions(
                 referenceDistance = p.getFloat(K_REF_DISTANCE, d.referenceDistance),
                 batchAutoSave = p.getBoolean(K_BATCH_AUTOSAVE, d.batchAutoSave),
                 trackPeriod = p.getInt(K_TRACK, d.trackPeriod),
+                steadyFaces = p.getBoolean(K_STEADY, d.steadyFaces),
                 faceEnhance = p.getBoolean(K_ENHANCE, d.faceEnhance),
                 enhanceBlend = p.getFloat(K_ENHANCE_BLEND, d.enhanceBlend),
                 lipSync = p.getBoolean(K_LIP_SYNC, d.lipSync),

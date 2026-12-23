@@ -439,6 +439,14 @@ fun FaceDetectorCard(
             { onChange(opts.copy(trackPeriod = it)) },
             hint = stringResource(R.string.opt_fast_video_hint),
         )
+        OptionSegments(
+            stringResource(R.string.opt_steady_faces),
+            listOf(false to stringResource(R.string.opt_fast_video_off),
+                   true to stringResource(R.string.opt_steady_faces_on)),
+            opts.steadyFaces,
+            { onChange(opts.copy(steadyFaces = it)) },
+            hint = stringResource(R.string.opt_steady_faces_hint),
+        )
         // detector size (640) and the swapper's 256² input are absent on purpose: both are
         // baked into the context binary at conversion, so they are a rebuild, not a knob.
         Text(stringResource(R.string.opt_detector_note),

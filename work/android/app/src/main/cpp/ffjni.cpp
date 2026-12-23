@@ -286,6 +286,12 @@ Java_com_facefusion_mobile_NativePipe_setTrackPeriod(JNIEnv*, jclass, jint frame
   if (g_pipe) g_pipe->setTrackPeriod((int)frames);
 }
 
+// Landmark stabilisation for a sequential video run. Same lifetime rule as setTrackPeriod.
+JNIEXPORT void JNICALL
+Java_com_facefusion_mobile_NativePipe_setSmoothing(JNIEnv*, jclass, jboolean on) {
+  if (g_pipe) g_pipe->setSmoothing(on == JNI_TRUE);
+}
+
 // ---- Live per-person assignment ------------------------------------------
 //
 // requestFaceAssignment stores a tap for the analyzer thread; the next liveFrame consumes
@@ -1003,7 +1009,7 @@ Java_com_facefusion_mobile_NativePipe_processFrame(JNIEnv* env, jclass, jbyteArr
   if (!g_pipe) { g_err = "pipeline not initialised"; return -1; }
   ffcv::Image img(w, h, 3);
   env->GetByteArrayRegion(jBgr, 0, (jsize)img.data.size(), (jbyte*)img.data.data());
-  auto faces = g_pipe->analyse(img);
+  auto faces = g_pipe->analyseForSwap(img);
   if (!faces.empty()) {
     if (!g_pipe->swapAll(img, faces)) { g_err = g_pipe->error(); return -1; }
     if (!g_pipe->editFaces(img, faces)) { g_err = g_pipe->error(); return -1; }
@@ -1065,7 +1071,7 @@ Java_com_facefusion_mobile_NativePipe_processFrameAt(JNIEnv* env, jclass, jbyteA
   if (!g_pipe) { g_err = "pipeline not initialised"; return -1; }
   ffcv::Image img(w, h, 3);
   env->GetByteArrayRegion(jBgr, 0, (jsize)img.data.size(), (jbyte*)img.data.data());
-  auto faces = g_pipe->analyse(img);
+  auto faces = g_pipe->analyseForSwap(img);
   if (!faces.empty()) {
     if (!g_pipe->swapAll(img, faces)) { g_err = g_pipe->error(); return -1; }
     // The editor before the lip syncer and the enhancer, which then work on the edited face.

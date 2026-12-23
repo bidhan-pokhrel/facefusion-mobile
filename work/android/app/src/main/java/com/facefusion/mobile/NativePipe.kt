@@ -95,6 +95,10 @@ object NativePipe {
      */
     @JvmStatic external fun setTrackPeriod(frames: Int)
 
+    /** Landmark stabilisation for a video run. Same rule as [setTrackPeriod]: on for the
+     *  run, off afterwards. */
+    @JvmStatic external fun setSmoothing(on: Boolean)
+
     @JvmStatic external fun setSkipTiers(tiers: String)
 
     /**
