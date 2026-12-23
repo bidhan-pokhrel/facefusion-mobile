@@ -96,7 +96,11 @@ data class SwapOptions(
 
     /**
      * Frames between real face detections during a VIDEO run. 0 = detect every frame,
-     * which is upstream's behaviour and the default.
+     * which is upstream's behaviour. The default is 4 (Fast video on): on the GPU/CPU path
+     * that phones without a Qualcomm NPU use, the detector and its letterbox are a much
+     * larger share of each frame than on the NPU, and skipping them three frames in four is
+     * the cheapest speed-up there is. Turning it Off restores upstream's every-frame
+     * detection exactly.
      *
      * The only option here that trades OUTPUT for speed. Everything else in this class
      * either changes the result on purpose (weight, blur) or is free; this one reconstructs
@@ -110,7 +114,7 @@ data class SwapOptions(
      * ⚠ Applies to video runs ONLY. The preview shares `Pipeline::analyse`, where
      * consecutive calls are unrelated frames the user seeked to.
      */
-    val trackPeriod: Int = 0,
+    val trackPeriod: Int = 4,
 
     /**
      * `--face-enhancer`, gpen_bfr_256. Off by default.

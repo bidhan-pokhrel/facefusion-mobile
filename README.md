@@ -36,8 +36,9 @@ Ruhs. The pipeline, the models, and the option names, defaults and ranges are Fa
 - Trims the clip, and under **Output settings** drops the frame rate or caps the size
   (1080p, 720p, 480p) for a smaller file and a faster run. Any run can be cancelled.
 - **Fast video** (the gear on the `face_swapper` chip → Face detector): tracks the face
-  between frames instead of finding it again every frame, for about 15% more speed. Off by
-  default.
+  between frames instead of finding it again every frame, for about 15% more speed. On
+  (every 4 frames) by default in this fork; set it to Off for upstream's every-frame
+  detection.
 - **Live**: the front or back camera, swapped, in real time, and you can record what it
   shows. Enable **Microphone** before recording to include microphone audio in the MP4
   (Android asks for permission); leave it off for silent video. The switch is locked while
@@ -149,6 +150,13 @@ nothing extra is downloaded to talk to your chip.
 > the most useful thing you can send.
 
 ## Install the APK
+
+**This fork's build:** the newest APK is always at
+[releases/latest/download/face-swap-ai.apk](https://github.com/bidhan-pokhrel/facefusion-mobile/releases/latest/download/face-swap-ai.apk),
+built by `.github/workflows/build-apk.yml` on every push to `main`. It is the debug variant
+(`FaceFusion Debug`), so it installs beside upstream's app and downloads its own models.
+
+Upstream's release:
 
 1. Download the APK (about 66 MB) from
    [Releases](https://github.com/AbrahamPaulJ/facefusion-mobile/releases).

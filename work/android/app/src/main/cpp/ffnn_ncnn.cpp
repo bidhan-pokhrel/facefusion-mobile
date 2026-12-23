@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "cpu.h"
 #include "net.h"
 
 #ifdef __ANDROID__
@@ -107,6 +108,29 @@ int g_gpuTrust = 0;
 bool g_lowMem = false;
 std::string g_gpuWhy;
 
+// How much fp16 the GPU is allowed. 0 = fp16 storage AND arithmetic (the fastest, and what
+// every GPU net used before), 1 = fp16 storage with fp32 arithmetic, 2 = fp32 throughout.
+//
+// Why a ladder and not a yes/no: the usual way a non-Adreno driver gets yoloface WRONG is
+// fp16 ARITHMETIC -- the detector's head carries activations past fp16's range, and on a
+// Mali the overflow turns into the "faces on walls" noise the agreement check exists to
+// catch. Before this, one failed check sent every model to the CPU, which is several
+// times slower per frame. Dropping fp16 arithmetic first keeps the GPU -- still checked
+// against the CPU at the same 20 dB, so nothing is accepted that was rejected for being
+// wrong, only for being wrong IN FP16.
+int g_gpuPrec = 0;
+const char* kPrecName[] = {"fp16", "fp16 storage, fp32 math", "fp32"};
+
+// CPU threads for every CPU-placed net, and whether to pin them to the big cores.
+//
+// It used to be a flat 4 threads, scheduled wherever the kernel liked. On a part with four
+// or more big cores (Dimensity 8x00/9x00 and most current flagships) the threads are now
+// bound to those cores and there is one per big core, so a CPU stage cannot land on the
+// slow cluster and hold the whole frame back. A part with fewer big cores keeps the old
+// behaviour exactly: 4 unpinned threads.
+int g_cpuThreads = 4;
+bool g_pinBig = false;
+
 void logLine(const char* s) {
 #ifdef __ANDROID__
   __android_log_print(ANDROID_LOG_INFO, "ffnn", "%s", s);
@@ -124,11 +148,14 @@ bool openNet(ncnn::Net& net, const Spec& sp, bool gpu, std::string& err) {
   (void)gpu;
 #endif
   net.opt.lightmode = true;
-  net.opt.num_threads = 4;
+  net.opt.num_threads = g_cpuThreads;
   net.opt.use_packing_layout = true;
-  net.opt.use_fp16_packed = true;
-  net.opt.use_fp16_storage = true;
-  net.opt.use_fp16_arithmetic = true;
+  // The precision ladder applies to GPU nets only. CPU nets keep fp16 everywhere, as they
+  // always have: the agreement check is about THIS GPU's driver, not about the CPU.
+  const int prec = gpu ? g_gpuPrec : 0;
+  net.opt.use_fp16_packed = prec < 2;
+  net.opt.use_fp16_storage = prec < 2;
+  net.opt.use_fp16_arithmetic = prec < 1;
   if (g_lowMem) net.opt.use_winograd_convolution = false;
 
   const std::string base = g_spec.modelDir + "/" + sp.stem + ".ncnn.";
@@ -179,14 +206,32 @@ bool runOne(ncnn::Net& net, const Spec& sp, const ncnn::Mat& in, std::vector<flo
 // that asks for the GPU. It is not run at all on a QNN device, and not run twice.
 constexpr double kGpuMinSnrDb = 20.0;
 
+double detectorSnr(ncnn::Net& gpuNet, ncnn::Net& cpuNet, const Spec& sp,
+                   const ncnn::Mat& in, bool* ran, bool* finite) {
+  std::vector<float> g, c;
+  *ran = runOne(gpuNet, sp, in, g) && runOne(cpuNet, sp, in, c) &&
+         g.size() == c.size();
+  *finite = true;
+  if (!*ran) return -1000.0;
+  double sig = 0, noi = 0;
+  for (size_t i = 0; i < g.size(); ++i) {
+    if (!std::isfinite(g[i])) { *finite = false; break; }
+    sig += (double)c[i] * (double)c[i];
+    double d = (double)g[i] - (double)c[i];
+    noi += d * d;
+  }
+  // noi == 0 is bit-identical, which is a pass and not a division.
+  return !*finite ? -1000.0 : noi <= 0.0 ? 999.0 : 10.0 * std::log10(sig / noi);
+}
+
 void verifyGpu() {
   auto it = specs().find("yoloface");
   if (it == specs().end()) return;
   const Spec& sp = it->second;
 
-  ncnn::Net gpuNet, cpuNet;
+  ncnn::Net cpuNet;
   std::string err;
-  if (!openNet(gpuNet, sp, true, err) || !openNet(cpuNet, sp, false, err)) {
+  if (!openNet(cpuNet, sp, false, err)) {
     // NOT a verdict: see g_gpuTrust. The models are simply not there yet.
     return;
   }
@@ -203,36 +248,54 @@ void verifyGpu() {
         *q++ = 0.5f + 0.4f * std::sin(0.031f * x + 0.7f * c) * std::cos(0.017f * y);
   }
 
-  std::vector<float> g, c;
-  if (!runOne(gpuNet, sp, in, g) || !runOne(cpuNet, sp, in, c) || g.size() != c.size()) {
-    g_gpuTrust = -1;
-    g_gpuWhy = "the detector would not run on both units";
-    logLine("ffnn: GPU check FAILED -- the detector would not run on both units; CPU only");
-    return;
+  // Fastest precision first. Each rung is the SAME check at the SAME threshold; the first
+  // one that agrees with the CPU is the one every GPU net is opened with from then on.
+  char msg[224];
+  double snr = -1000.0;
+  bool ran = false, finite = true;
+  for (int prec = 0; prec <= 2; ++prec) {
+    g_gpuPrec = prec;
+    ncnn::Net gpuNet;
+    if (!openNet(gpuNet, sp, true, err)) {
+      if (prec == 0) { g_gpuPrec = 0; return; }   // not a verdict either, as above
+      break;
+    }
+    snr = detectorSnr(gpuNet, cpuNet, sp, in, &ran, &finite);
+    if (ran && finite && snr >= kGpuMinSnrDb) {
+      g_gpuTrust = 1;
+      snprintf(msg, sizeof(msg),
+               "ffnn: GPU check passed in %s -- detector agrees with the CPU at %.1f dB",
+               kPrecName[prec], snr);
+      logLine(msg);
+      return;
+    }
+    snprintf(msg, sizeof(msg), "ffnn: GPU check in %s: %s (%.1f dB, want %.0f)",
+             kPrecName[prec],
+             !ran ? "would not run" : !finite ? "returned NaN" : "disagrees with the CPU",
+             snr, kGpuMinSnrDb);
+    logLine(msg);
   }
 
-  double sig = 0, noi = 0;
-  bool finite = true;
-  for (size_t i = 0; i < g.size(); ++i) {
-    if (!std::isfinite(g[i])) { finite = false; break; }
-    sig += (double)c[i] * (double)c[i];
-    double d = (double)g[i] - (double)c[i];
-    noi += d * d;
-  }
-  // noi == 0 is bit-identical, which is a pass and not a division.
-  double snr = !finite ? -1000.0 : noi <= 0.0 ? 999.0 : 10.0 * std::log10(sig / noi);
-  char msg[192];
-  if (finite && snr >= kGpuMinSnrDb) {
-    g_gpuTrust = 1;
-    snprintf(msg, sizeof(msg), "ffnn: GPU check passed -- detector agrees with the CPU at %.1f dB", snr);
-  } else {
-    g_gpuTrust = -1;
-    g_gpuWhy = finite ? "the detector disagrees with the CPU" : "the detector returned NaN";
-    snprintf(msg, sizeof(msg),
-             "ffnn: GPU check FAILED -- %s (%.1f dB, want %.0f); running on the CPU",
-             g_gpuWhy.c_str(), snr, kGpuMinSnrDb);
-  }
+  g_gpuPrec = 0;
+  g_gpuTrust = -1;
+  g_gpuWhy = !ran ? "the detector would not run on both units"
+             : finite ? "the detector disagrees with the CPU" : "the detector returned NaN";
+  snprintf(msg, sizeof(msg),
+           "ffnn: GPU check FAILED at every precision -- %s (%.1f dB, want %.0f); running on the CPU",
+           g_gpuWhy.c_str(), snr, kGpuMinSnrDb);
   logLine(msg);
+}
+
+// Bind THIS thread's OpenMP team to the big cores, once per calling thread. ncnn's
+// affinity is per team, and the pipeline is driven from more than one Kotlin thread
+// (preview, video run, live), so a process-wide one-off would cover only whichever thread
+// happened to call first.
+void bindBigCores() {
+  if (!g_pinBig) return;
+  thread_local bool bound = false;
+  if (bound) return;
+  bound = true;
+  ncnn::set_cpu_powersave(2);
 }
 
 }  // namespace
@@ -245,6 +308,17 @@ bool ncnnInit(const InitSpec& spec) {
     if (strcmp(pol, "force") == 0) g_policy = GpuPolicy::Force;
     else if (strcmp(pol, "off") == 0) g_policy = GpuPolicy::Off;
     else g_policy = GpuPolicy::Auto;
+  }
+  {
+    const int big = ncnn::get_physical_big_cpu_count();
+    if (big >= 4) {
+      g_cpuThreads = big > 8 ? 8 : big;
+      g_pinBig = true;
+    }
+    char msg[96];
+    snprintf(msg, sizeof(msg), "ffnn: ncnn CPU %d threads%s (big cores %d)", g_cpuThreads,
+             g_pinBig ? ", pinned to big cores" : "", big);
+    logLine(msg);
   }
 #if NCNN_VULKAN
   // Counted once. ncnn creates the instance lazily otherwise, and a device with no usable
@@ -322,6 +396,7 @@ bool ncnnExecute(Handle h, const std::vector<std::string>& names,
     g_err = "ncnn: bad execute arguments";
     return false;
   }
+  if (!m->gpu) bindBigCores();
   ncnn::Extractor ex = m->net.create_extractor();
 
   // BY NAME, never by position. The caller passes {"target","source"} and this graph wants
@@ -410,7 +485,8 @@ DeviceInfo ncnnDeviceInfo() {
   d.name = !g_vulkan             ? "ncnn, CPU only (no Vulkan)"
            : g_policy == GpuPolicy::Off ? "ncnn, CPU only (GPU turned off here)"
            : g_gpuTrust < 0      ? "ncnn, CPU only -- " + g_gpuWhy
-           : g_gpuTrust > 0      ? "ncnn, Vulkan checked against the CPU"
+           : g_gpuTrust > 0      ? std::string("ncnn, Vulkan checked against the CPU (") +
+                                       kPrecName[g_gpuPrec] + ")"
                                  : "ncnn, Vulkan available";
   return d;
 }
@@ -423,6 +499,7 @@ void ncnnSetGpuPolicy(GpuPolicy p) {
   // Forgotten, not kept. The verdict is about a configuration the caller has just changed,
   // and a stale -1 would make "GPU" pin to the CPU for ever.
   g_gpuTrust = 0;
+  g_gpuPrec = 0;
   g_gpuWhy.clear();
 }
 

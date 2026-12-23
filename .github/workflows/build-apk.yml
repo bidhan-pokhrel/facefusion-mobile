@@ -1,0 +1,157 @@
+name: Build APK
+
+# Every PR gets a test build (downloadable from the run's Artifacts). Every push to main
+# also publishes it as a release, so the newest APK is always at:
+#   https://github.com/bidhan-pokhrel/facefusion-mobile/releases/latest/download/face-swap-ai.apk
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # ncnn, built here from its release source with the SAME NDK as the app (r27.2): the
+  # prebuilt Android zip is compiled with a newer NDK whose libc++ symbols r27 lacks.
+  NCNN_TAG: "20261020"
+  NCNN_SRC_SHA256: "699d9acc67489eee0993a551ca1ebc247bbf0f4e33babe1dec810e6a9a52b988"
+  NDK_VERSION: "27.2.12479018"
+  # The QNN runtime libraries are taken from upstream's signed 0.9.41 release, the exact
+  # files the published NPU models were built and tested against (QAIRT 2.49).
+  UPSTREAM_APK_URL: "https://github.com/AbrahamPaulJ/ff-android/releases/download/v0.9.41/facefusion-mobile-0.9.41-release.apk"
+  UPSTREAM_APK_SHA256: "86f7bac62e7ab095658d4f6289b400d7de195f48390c8d9bbebfb2f66f1cc0ae"
+  # Only the QNN C headers are taken from the QAIRT SDK (the backend is dlopen'd at run
+  # time, so nothing from the SDK is linked). 2.49 matches the runtime above; 2.50 is the
+  # fallback if that build is no longer offered.
+  QAIRT_VERSIONS: "2.49.0.260730 2.50.0.260828"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: work/android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Android SDK packages (NDK r27.2, CMake 3.22.1, platform 35)
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$SDKM" --install "ndk;${NDK_VERSION}" "cmake;3.22.1" \
+                  "platforms;android-35" "build-tools;34.0.0" > /dev/null
+
+      - name: Cache ncnn build
+        id: ncnnc
+        uses: actions/cache@v4
+        with:
+          path: /tmp/ncnn-install
+          key: ncnn-${{ env.NCNN_TAG }}-ndk${{ env.NDK_VERSION }}-vulkan-v1
+
+      - name: Build ncnn (arm64, Vulkan, OpenMP)
+        if: steps.ncnnc.outputs.cache-hit != 'true'
+        working-directory: /tmp
+        run: |
+          curl -fsSL --retry 3 -o ncnn-src.zip \
+            "https://github.com/Tencent/ncnn/releases/download/${NCNN_TAG}/ncnn-${NCNN_TAG}-full-source.zip"
+          echo "${NCNN_SRC_SHA256}  ncnn-src.zip" | sha256sum -c -
+          mkdir -p ncnn-src && unzip -q ncnn-src.zip -d ncnn-src
+          cmake -S ncnn-src -B ncnn-build \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 -DANDROID_STL=c++_shared \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/tmp/ncnn-install \
+            -DNCNN_VULKAN=ON -DNCNN_SIMPLEVK=ON -DNCNN_OPENMP=ON -DNCNN_SHARED_LIB=OFF \
+            -DNCNN_BUILD_TOOLS=OFF -DNCNN_BUILD_EXAMPLES=OFF -DNCNN_BUILD_BENCHMARK=OFF \
+            -DNCNN_BUILD_TESTS=OFF -DNCNN_PYTHON=OFF
+          cmake --build ncnn-build -j"$(nproc)"
+          cmake --install ncnn-build
+
+      - name: Stage ncnn
+        run: |
+          mkdir -p ncnn/lib ncnn/include
+          cp /tmp/ncnn-install/lib/*.a ncnn/lib/
+          cp -r /tmp/ncnn-install/include/ncnn/. ncnn/include/
+          echo "ncnn ${NCNN_TAG}, built with NDK ${NDK_VERSION}" > ncnn/STAGED.txt
+          ls ncnn/lib
+
+      - name: Cache QNN headers
+        id: qnnh
+        uses: actions/cache@v4
+        with:
+          path: /tmp/qnn-include
+          key: qnn-headers-v1-${{ env.QAIRT_VERSIONS }}
+
+      - name: Fetch QNN headers
+        if: steps.qnnh.outputs.cache-hit != 'true'
+        run: |
+          for v in $QAIRT_VERSIONS; do
+            url="https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/${v}/v${v}.zip"
+            echo "trying QAIRT $v"
+            if curl -fsSL --http1.1 --retry 3 --retry-delay 5 -o /tmp/qairt.zip "$url"; then
+              rm -rf /tmp/qairt && mkdir -p /tmp/qairt
+              unzip -q /tmp/qairt.zip '*/include/QNN/*' -d /tmp/qairt
+              inc=$(dirname "$(find /tmp/qairt -path '*/include/QNN/QnnBackend.h' | head -1)")
+              [ -f "$inc/QnnBackend.h" ] || { echo "no headers in $v"; continue; }
+              mkdir -p /tmp/qnn-include && cp -r "$inc" /tmp/qnn-include/QNN
+              echo "$v" > /tmp/qnn-include/VERSION
+              rm -f /tmp/qairt.zip
+              break
+            fi
+          done
+          test -f /tmp/qnn-include/QNN/QnnBackend.h
+
+      - name: Stage QNN headers and runtime
+        run: |
+          mkdir -p app/src/main/cpp/include app/src/main/jniLibs/arm64-v8a
+          rm -rf app/src/main/cpp/include/QNN
+          cp -r /tmp/qnn-include/QNN app/src/main/cpp/include/QNN
+          echo "QNN headers from QAIRT $(cat /tmp/qnn-include/VERSION)"
+          curl -fsSL --retry 3 -o /tmp/upstream.apk "$UPSTREAM_APK_URL"
+          echo "${UPSTREAM_APK_SHA256}  /tmp/upstream.apk" | sha256sum -c -
+          unzip -q -j /tmp/upstream.apk 'lib/arm64-v8a/libQnn*.so' -d app/src/main/jniLibs/arm64-v8a
+          ls app/src/main/jniLibs/arm64-v8a
+
+      - name: Keep one debug signing key across builds
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
+
+      - name: Build
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:assembleDebug
+          apk=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp "$apk" "$GITHUB_WORKSPACE/out/face-swap-ai.apk"
+          ls -la "$GITHUB_WORKSPACE/out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: face-swap-ai-apk
+          path: out/face-swap-ai.apk
+
+      - name: Publish release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="apk-${{ github.run_number }}"
+          gh release create "$tag" out/face-swap-ai.apk \
+            --title "Face swap AI build ${{ github.run_number }}" \
+            --notes "Built from ${GITHUB_SHA::7}. Install face-swap-ai.apk." \
+            --latest
