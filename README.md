@@ -153,8 +153,10 @@ nothing extra is downloaded to talk to your chip.
 
 **This fork's build:** the newest APK is always at
 [releases/latest/download/face-swap-ai.apk](https://github.com/bidhan-pokhrel/facefusion-mobile/releases/latest/download/face-swap-ai.apk),
-built by `.github/workflows/build-apk.yml` on every push to `main`. It is the debug variant
-(`FaceFusion Debug`), so it installs beside upstream's app and downloads its own models.
+built by `.github/workflows/build-apk.yml` on every push to `main`. It installs as
+**Reface** (`com.bidhan.reface`), a separate app from upstream's, and downloads its own
+models. Video runs default to Fast video (every 4 frames) and Steady faces (landmarks eased
+between frames when they only jitter); both are under the `face_swapper` options.
 
 Upstream's release:
 

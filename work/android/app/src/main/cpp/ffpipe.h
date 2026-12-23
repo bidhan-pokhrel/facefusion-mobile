@@ -247,6 +247,18 @@ class Pipeline {
   // back off afterwards; nothing else may.
   void setTrackPeriod(int frames);
 
+  // Landmark stabilisation for SEQUENTIAL video only, the same rule as setTrackPeriod:
+  // VideoSwapper turns it on for its run and off afterwards. Each face is matched to the
+  // one it overlaps most in the previous frame, and the five alignment points are eased
+  // toward the new position when they barely moved (detector/landmarker jitter) and
+  // followed exactly when the face really moves. Off clears every remembered face.
+  void setSmoothing(bool on);
+
+  // analyse() for the swap path (processFrame / processFrameAt). Identical, except the
+  // target face's recogniser is skipped when nothing in this pipeline would read its
+  // embedding -- see Impl::targetEmbeddingNeeded.
+  std::vector<Face> analyseForSwap(const ffcv::Image& frame);
+
   bool setSource(const ffcv::Image& sourceImage);
   int addSource(const ffcv::Image& sourceImage);
   void clearSourceSlots();

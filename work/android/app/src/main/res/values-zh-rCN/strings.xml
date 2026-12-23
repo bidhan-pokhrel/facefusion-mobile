@@ -311,6 +311,9 @@
     <string name="opt_fast_video">快速视频</string>
     <string name="opt_fast_video_hint">两次人脸检测之间相隔的帧数。中间的帧改为跟踪人脸而不是重新检测，速度更快，但头部快速移动时略欠精确。仅用于视频处理：预览始终重新检测人脸。</string>
     <string name="opt_fast_video_off">关闭</string>
+    <string name="opt_steady_faces">稳定人脸</string>
+    <string name="opt_steady_faces_on">开启</string>
+    <string name="opt_steady_faces_hint">人脸只是轻微抖动时在帧间平滑其位置，头部真正移动时精确跟随，消除换脸后的闪烁。仅用于视频处理。</string>
     <string name="live_title">实时</string>
     <string name="live_models_missing">未安装模型</string>
     <string name="live_pick_source">选择源人脸</string>

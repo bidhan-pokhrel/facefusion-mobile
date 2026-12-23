@@ -314,6 +314,9 @@
     <string name="opt_fast_video">快速影片</string>
     <string name="opt_fast_video_hint">兩次人臉偵測之間相隔的影格數。中間的影格改為追蹤人臉而非重新偵測，速度較快，但頭部快速移動時略欠精確。僅用於影片處理：預覽一律重新偵測人臉。</string>
     <string name="opt_fast_video_off">關閉</string>
+    <string name="opt_steady_faces">穩定人臉</string>
+    <string name="opt_steady_faces_on">開啟</string>
+    <string name="opt_steady_faces_hint">人臉只是輕微抖動時在影格間平滑其位置，頭部真正移動時精確跟隨，消除換臉後的閃爍。僅用於影片處理。</string>
     <string name="live_title">即時</string>
     <string name="live_models_missing">未安裝模型</string>
     <string name="live_pick_source">選擇來源人臉</string>

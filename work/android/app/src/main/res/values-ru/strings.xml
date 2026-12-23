@@ -144,6 +144,9 @@
     <string name="opt_fast_video">Быстрое видео</string>
     <string name="opt_fast_video_hint">Сколько кадров между обнаружениями лица. В промежутке лицо отслеживается, а не ищется заново: быстрее, но чуть менее точно при быстрых движениях головы. Работает только для видео; в предпросмотре лицо ищется всегда.</string>
     <string name="opt_fast_video_off">Выкл.</string>
+    <string name="opt_steady_faces">Стабильные лица</string>
+    <string name="opt_steady_faces_on">Вкл.</string>
+    <string name="opt_steady_faces_hint">Сглаживает положение лица между кадрами, когда оно лишь дрожит, и точно следует за ним при движении головы. Убирает мерцание заменённого лица. Только для видео.</string>
     <string name="opt_detector_note">размер детектора зафиксирован на 640, а свопера на 256; оба вшиты в бинарники NPU</string>
     <string name="opt_face_enhancer">Улучшение лица</string>
     <string name="opt_enhancer_summary">gpen_bfr_256   смешивание %1$s</string>

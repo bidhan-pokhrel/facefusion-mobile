@@ -4455,6 +4455,10 @@ class MainActivity : ComponentActivity() {
                 busy = false
                 return@launch
             }
+            // A long clip can run for many minutes. Keep the screen on for the run so the
+            // phone does not lock and send the app to the background, where Android may
+            // stop it part way through. Cleared below however the run ends.
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             val result = withContext(Dispatchers.Default) {
                 runCatching {
                     val models = modelDir()
@@ -4549,6 +4553,7 @@ class MainActivity : ComponentActivity() {
                         outputFps = opts.outputFps,
                         outputMaxShortEdge = opts.outputMaxShortEdge,
                         trackPeriod = opts.trackPeriod,
+                             smoothFaces = opts.steadyFaces,
                         lipSync = opts.lipSync,
                         voicePath = voiceFile?.absolutePath,
                         voiceTrimStartUs = (voiceTrimStartMs * 1000).toLong(),
@@ -4622,6 +4627,7 @@ class MainActivity : ComponentActivity() {
             }
             NativePipe.release()
             PipeGuard.release()
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             busy = false
         }
     }
@@ -4928,6 +4934,7 @@ class MainActivity : ComponentActivity() {
                             outputFps = opts.outputFps,
                             outputMaxShortEdge = opts.outputMaxShortEdge,
                             trackPeriod = opts.trackPeriod,
+                             smoothFaces = opts.steadyFaces,
                             lipSync = opts.lipSync,
                             voicePath = voiceFile?.absolutePath,
                             // The voice is ONE file shared by every clip in the batch, so
@@ -5380,6 +5387,7 @@ class MainActivity : ComponentActivity() {
                 VideoSwapper(onProgress = { d, t -> if (d % 25 == 0) say("frame $d/$t") },
                              onLog = { say(it) },
                              trackPeriod = opts.trackPeriod,
+                             smoothFaces = opts.steadyFaces,
                              lipSync = opts.lipSync,
                              voicePath = voiceFile?.absolutePath)
                     .swap(tgtFile.absolutePath, out.absolutePath)

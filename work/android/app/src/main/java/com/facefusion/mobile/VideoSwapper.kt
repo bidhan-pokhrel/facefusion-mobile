@@ -64,6 +64,12 @@ class VideoSwapper(
      */
     private val trackPeriod: Int = 0,
     /**
+     * Steady faces: ease each face's alignment points between frames when they only jitter,
+     * follow them exactly when the face moves. Removes the shimmer a frame-by-frame swap
+     * shows on a still head, at no measurable cost. Cleared again when the run ends.
+     */
+    private val smoothFaces: Boolean = true,
+    /**
      * Run the lip syncer after the swap.
      *
      * Off unless the caller asks AND the model is on the device: this is a separate
@@ -274,6 +280,7 @@ class VideoSwapper(
         // teardown below, on every exit path including cancellation -- a period left set
         // would follow the pipeline into the next preview refresh.
         NativePipe.setTrackPeriod(trackPeriod)
+        NativePipe.setSmoothing(smoothFaces)
         if (trackPeriod > 0)
             onLog("fast video: re-detecting every $trackPeriod frames")
         onLog("${width}x$height @ ${inFps}fps" +
@@ -594,6 +601,7 @@ class VideoSwapper(
         extractor.release()
         if (audioExtractor !== extractor) audioExtractor.release()
         NativePipe.setTrackPeriod(0)
+        NativePipe.setSmoothing(false)
         onLog((if (cancelled) "partial: " else "") +
               "wrote ${File(outputPath).length() / 1024} KB, $swapped frames")
         // The headline number, spelled out rather than left to be divided out of the stage

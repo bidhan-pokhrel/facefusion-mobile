@@ -1,7 +1,8 @@
 name: Build APK
 
 # Every PR gets a test build (downloadable from the run's Artifacts). Every push to main
-# also publishes it as a release, so the newest APK is always at:
+# also publishes it as a release (app "Reface", package com.bidhan.reface), so the newest
+# APK is always at:
 #   https://github.com/bidhan-pokhrel/facefusion-mobile/releases/latest/download/face-swap-ai.apk
 on:
   push:
@@ -124,19 +125,41 @@ jobs:
           unzip -q -j /tmp/upstream.apk 'lib/arm64-v8a/libQnn*.so' -d app/src/main/jniLibs/arm64-v8a
           ls app/src/main/jniLibs/arm64-v8a
 
-      - name: Keep one debug signing key across builds
+      # The release build (com.bidhan.reface, "Reface"), signed with one key that is kept
+      # between builds, so each new APK installs as an update over the last.
+      - name: Keep one signing key across builds
+        id: keyc
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: debug-keystore-v1
+          path: ~/.reface-key
+          key: reface-release-key-v1
+
+      - name: Create the signing key (first build only)
+        if: steps.keyc.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.reface-key
+          pass=$(openssl rand -hex 16)
+          keytool -genkeypair -keystore ~/.reface-key/reface.jks -alias reface \
+            -keyalg RSA -keysize 2048 -validity 36500 -storepass "$pass" -keypass "$pass" \
+            -dname "CN=Reface, O=BRS" > /dev/null
+          echo "$pass" > ~/.reface-key/pass
 
       - name: Build
         run: |
+          pass=$(cat ~/.reface-key/pass)
+          {
+            echo "storeFile=$HOME/.reface-key/reface.jks"
+            echo "storePassword=$pass"
+            echo "keyAlias=reface"
+            echo "keyPassword=$pass"
+          } > keystore.properties
           chmod +x gradlew
-          ./gradlew --no-daemon :app:assembleDebug
-          apk=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          ./gradlew --no-daemon :app:assembleRelease
+          rm -f keystore.properties
+          apk=$(ls app/build/outputs/apk/release/*.apk | head -1)
           mkdir -p "$GITHUB_WORKSPACE/out"
           cp "$apk" "$GITHUB_WORKSPACE/out/face-swap-ai.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$GITHUB_WORKSPACE/out/face-swap-ai.apk" | head -3
           ls -la "$GITHUB_WORKSPACE/out"
 
       - uses: actions/upload-artifact@v4
@@ -152,6 +175,6 @@ jobs:
         run: |
           tag="apk-${{ github.run_number }}"
           gh release create "$tag" out/face-swap-ai.apk \
-            --title "Face swap AI build ${{ github.run_number }}" \
+            --title "Reface build ${{ github.run_number }}" \
             --notes "Built from ${GITHUB_SHA::7}. Install face-swap-ai.apk." \
             --latest

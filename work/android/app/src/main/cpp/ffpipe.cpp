@@ -321,6 +321,26 @@ struct Pipeline::Impl {
   // <0 means "not set by the caller": fall back to FFTRACK so the headless CLI keeps its
   // env switch and the app never depends on one.
   int trackPeriodOverride = -1;
+
+  // analyseForSwap: skip the target recogniser when its output is unread.
+  bool lazyEmbedding = false;
+
+  // The target embedding is read by exactly four things: the identity balance in swapAll
+  // (only when the weight is not 0.5, where its factor is zero), the reference selector,
+  // per-person assignment, and the lip syncer's "which faces" picks. With none of them
+  // in play the recogniser's 112x112 warp and arcface run per face per frame for nothing.
+  bool targetEmbeddingNeeded() const {
+    const float w = 0.35f - 0.70f * cfg.swapperWeight;
+    return std::fabs(w) > 1e-6f || haveReference || assignEnabled || !lipRefs.empty();
+  }
+
+  // setSmoothing.
+  struct Steady {
+    float lm5[10];
+    float box[4];
+  };
+  bool smooth = false;
+  std::vector<Steady> steady;
 };
 
 Pipeline::Pipeline() = default;
@@ -987,6 +1007,16 @@ std::vector<Face> Pipeline::analyse(const ffcv::Image& frame, bool boxesOnly,
     }
 
     // ---- recogniser: warp to 112 on arcface_112_v2, BGR->RGB, /127.5-1
+    //
+    // Skipped (embedding left zero) when analyseForSwap asked and nothing reads it. Every
+    // reader checks targetEmbeddingNeeded's same conditions, and swapAll's balance term is
+    // guarded for the zero vector, so the swap is bit-identical either way.
+    if (p_->lazyEmbedding && !p_->targetEmbeddingNeeded()) {
+      msGeom += nowMs() - t0;
+      faces.push_back(f);
+      ++facesDone;
+      continue;
+    }
     const int RS = 112;
     float tmpl[10];
     const float* T = ffcv::warpTemplate(0);
@@ -1065,10 +1095,70 @@ std::vector<Face> Pipeline::analyse(const ffcv::Image& frame, bool boxesOnly,
     }
   }
 
+  // Landmark stabilisation, AFTER the tracker update so the tracker keeps learning from
+  // the raw landmarks. Only the five alignment points move; everything that aligns a face
+  // (swap, paste-back mask, enhancer) reads those, so the whole swapped face steadies
+  // together instead of the crop and the mask disagreeing.
+  if (p_->smooth && !boxesOnly && !noTrack) {
+    std::vector<Impl::Steady> next;
+    std::vector<bool> used(p_->steady.size(), false);
+    for (Face& f : faces) {
+      int best = -1;
+      float bestIoU = 0.3f;   // below this it is not the same face
+      for (size_t k = 0; k < p_->steady.size(); ++k) {
+        if (used[k]) continue;
+        const float* b = p_->steady[k].box;
+        const float ix0 = std::max(f.box[0], b[0]), iy0 = std::max(f.box[1], b[1]);
+        const float ix1 = std::min(f.box[2], b[2]), iy1 = std::min(f.box[3], b[3]);
+        const float inter = std::max(0.f, ix1 - ix0) * std::max(0.f, iy1 - iy0);
+        const float uni = (f.box[2] - f.box[0]) * (f.box[3] - f.box[1]) +
+                          (b[2] - b[0]) * (b[3] - b[1]) - inter;
+        const float iou = uni > 0.f ? inter / uni : 0.f;
+        if (iou > bestIoU) { bestIoU = iou; best = (int)k; }
+      }
+      if (best >= 0) {
+        used[(size_t)best] = true;
+        const float* prev = p_->steady[(size_t)best].lm5;
+        // Face size as the eye distance's scale: jitter is a fraction of the face, so the
+        // same rule holds for a close-up and a face across the room.
+        const float ex = f.landmark5_68[2] - f.landmark5_68[0];
+        const float ey = f.landmark5_68[3] - f.landmark5_68[1];
+        const float scale = std::max(8.f, std::sqrt(ex * ex + ey * ey));
+        for (int k = 0; k < 5; ++k) {
+          const float dx = f.landmark5_68[2 * k] - prev[2 * k];
+          const float dy = f.landmark5_68[2 * k + 1] - prev[2 * k + 1];
+          const float v = std::sqrt(dx * dx + dy * dy) / scale;
+          // 0.4 weight on the new point for sub-1% jitter, rising to 1 (no smoothing, no
+          // lag) by 4% of the eye distance -- a real head movement is never held back.
+          const float a = std::min(1.f, 0.4f + v * 15.f);
+          f.landmark5_68[2 * k] = prev[2 * k] + a * dx;
+          f.landmark5_68[2 * k + 1] = prev[2 * k + 1] + a * dy;
+        }
+      }
+      Impl::Steady st;
+      std::memcpy(st.lm5, f.landmark5_68, sizeof(st.lm5));
+      std::memcpy(st.box, f.box, sizeof(st.box));
+      next.push_back(st);
+    }
+    p_->steady.swap(next);
+  }
+
   // Not a processed frame: boxesOnly answers a UI question and must not appear in the
   // stats a run reports.
   if (!boxesOnly) ++framesDone;
   return faces;
+}
+
+std::vector<Face> Pipeline::analyseForSwap(const ffcv::Image& frame) {
+  p_->lazyEmbedding = true;
+  std::vector<Face> faces = analyse(frame);
+  p_->lazyEmbedding = false;
+  return faces;
+}
+
+void Pipeline::setSmoothing(bool on) {
+  p_->smooth = on;
+  p_->steady.clear();
 }
 
 void Pipeline::setTrackPeriod(int frames) {
@@ -2023,12 +2113,18 @@ bool Pipeline::swapAll(ffcv::Image& frame, const std::vector<Face>& faces) {
     // balance_source_embedding (face_swapper/core.py:715). Identity-space, so it is
     // computed once per face and shared by every pixel-boost sub-image.
     float w = 0.35f - 0.70f * cfg.swapperWeight;     // numpy.interp(w, [0,1], [0.35,-0.35])
-    double tn = 0;
-    for (int i = 0; i < 512; ++i) tn += (double)f.embedding[i] * f.embedding[i];
-    tn = std::sqrt(tn);
     std::vector<float> src(512);
-    for (int i = 0; i < 512; ++i)
-      src[i] = srcEmbNorm[i] * (1.f - w) + (float)(f.embedding[i] / tn) * w;
+    if (std::fabs(w) <= 1e-6f) {
+      // The target's factor is zero, so its embedding may not even have been computed
+      // (analyseForSwap). Same numbers as the general case, without 0/0 on a zero vector.
+      for (int i = 0; i < 512; ++i) src[i] = srcEmbNorm[i];
+    } else {
+      double tn = 0;
+      for (int i = 0; i < 512; ++i) tn += (double)f.embedding[i] * f.embedding[i];
+      tn = std::sqrt(tn);
+      for (int i = 0; i < 512; ++i)
+        src[i] = srcEmbNorm[i] * (1.f - w) + (float)(f.embedding[i] / tn) * w;
+    }
     msGeom += nowMs() - t0;
 
     ffcv::MatF outCrop(CS, CS, 3);

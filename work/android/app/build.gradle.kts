@@ -40,7 +40,7 @@ val variantTag = if (hasContentGate) "" else "-dev"
 // corrupt, each other's downloaded context binaries.  The price is that dev downloads its
 // own ~300 MB tier.
 val idSuffix = if (hasContentGate) "" else ".dev"
-val appLabel = if (hasContentGate) "FaceFusion" else "FaceFusion Dev"
+val appLabel = if (hasContentGate) "Reface" else "Reface Dev"
 
 // The ncnn backend (roadmap 6), on when its staged build is present.
 //
@@ -133,7 +133,9 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.facefusion.mobile$idSuffix"
+        // The installed app's identity (Bidhan's BRS build). The Kotlin namespace below stays
+        // com.facefusion.mobile: the JNI symbol names are derived from it, not from this.
+        applicationId = "com.bidhan.reface$idSuffix"
         buildConfigField("boolean", "DEV_BUILD", (!hasContentGate).toString())
         minSdk = 31                 // SM8750 / HTP v79 is far above this
         targetSdk = 35
